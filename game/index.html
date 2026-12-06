@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>FARLIGHT — Survey of the Ember Reach</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #05070f; height: 100%; overflow: hidden; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #e8f0ff; }
+  #wrap { position: relative; width: 1280px; height: 800px; margin: 0 auto; }
+  canvas { display: block; width: 1280px; height: 800px; background: #05070f; }
+  .panel { background: rgba(8, 13, 26, 0.82); border: 1px solid rgba(140, 170, 220, 0.28);
+    border-radius: 10px; backdrop-filter: blur(2px); }
+  /* ---- top bar ---- */
+  #topbar { position: absolute; top: 10px; left: 10px; right: 10px; display: flex;
+    align-items: center; gap: 16px; padding: 8px 14px; font-size: 14px; }
+  #topbar .title { font-weight: 800; letter-spacing: 2px; color: #ffd76a; font-size: 17px; white-space: nowrap; }
+  .meter { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .meter .lbl { font-size: 11px; letter-spacing: 1px; color: #9fb6d8; }
+  .meter .bar { width: 110px; height: 10px; background: rgba(255,255,255,0.12);
+    border-radius: 5px; overflow: hidden; }
+  .bar-fill { height: 100%; background: #37b6ff; border-radius: 5px; transition: width 0.2s; }
+  .bar-fill.low { background: #ff5c5c; }
+  #hull-fill { background: #7be0a3; }
+  #hull-fill.low { background: #ff5c5c; }
+  .meter b { font-variant-numeric: tabular-nums; }
+  .stat { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .stat span { color: #9fb6d8; font-size: 11px; letter-spacing: 1px; }
+  .stat b { color: #fff; }
+  #time-text { color: #ffd76a; font-size: 17px; }
+  /* ---- objective ---- */
+  #objective { position: absolute; top: 58px; left: 50%; transform: translateX(-50%);
+    padding: 6px 16px; font-size: 13.5px; color: #cfe0ff; white-space: nowrap; }
+  #objective b { color: #ffd76a; }
+  /* ---- log ---- */
+  #log-panel { position: absolute; left: 10px; bottom: 10px; width: 380px; padding: 10px 12px;
+    font-size: 12.5px; line-height: 1.45; }
+  #log-panel h3 { font-size: 11px; letter-spacing: 2px; color: #9fb6d8; margin-bottom: 6px; }
+  #log-list { list-style: none; }
+  #log-list li { padding: 2px 0; border-top: 1px solid rgba(140,170,220,0.14); color: #d6e2f5; }
+  #log-list li:first-child { border-top: none; color: #fff; }
+  /* ---- buttons ---- */
+  #actions { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 8px; }
+  button { font-family: inherit; font-size: 13px; font-weight: 700; letter-spacing: 1px;
+    color: #e8f0ff; background: rgba(28, 44, 74, 0.9); border: 1px solid rgba(140,170,220,0.4);
+    border-radius: 8px; padding: 9px 14px; cursor: pointer; }
+  button:hover:not(:disabled) { background: rgba(55, 120, 200, 0.9); }
+  button:disabled { opacity: 0.38; cursor: default; }
+  button.active { background: rgba(55, 182, 255, 0.9); border-color: #bfeaff; }
+  #scoop-note, #low-fuel { position: absolute; bottom: 64px; left: 50%; transform: translateX(-50%);
+    font-size: 13px; font-weight: 700; letter-spacing: 1px; padding: 6px 14px; border-radius: 8px;
+    display: none; }
+  #scoop-note { color: #f2d492; background: rgba(80, 60, 10, 0.85); }
+  #low-fuel { color: #fff; background: rgba(160, 30, 30, 0.9); }
+  /* ---- banner ---- */
+  #banner { position: absolute; top: 130px; left: 50%; transform: translateX(-50%) translateY(-8px);
+    text-align: center; padding: 12px 28px; opacity: 0; transition: opacity 0.35s, transform 0.35s;
+    pointer-events: none; max-width: 760px; }
+  #banner.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #banner-title { font-size: 24px; font-weight: 800; letter-spacing: 3px; color: #ffd76a; }
+  #banner-sub { font-size: 14px; color: #d6e2f5; margin-top: 4px; line-height: 1.4; }
+  /* ---- dock panel ---- */
+  #dock-panel { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 420px; padding: 20px 22px; display: none; }
+  #dock-panel.show { display: block; }
+  #dock-panel h2 { color: #ffd76a; letter-spacing: 2px; font-size: 19px; margin-bottom: 4px; }
+  #dock-panel p { font-size: 13px; color: #9fb6d8; margin-bottom: 12px; }
+  .dock-row { display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 0; border-top: 1px solid rgba(140,170,220,0.18); font-size: 14px; }
+  .dock-row .val { color: #cfe0ff; font-variant-numeric: tabular-nums; }
+  .dock-row button { padding: 6px 12px; }
+  #undock-btn { margin-top: 14px; width: 100%; }
+  /* ---- title / end overlays ---- */
+  .overlay { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at center, rgba(5,8,16,0.25) 0%, rgba(5,8,16,0.78) 100%); }
+  .overlay.show { display: flex; }
+  .card { text-align: center; max-width: 640px; padding: 30px 40px; }
+  .card h1 { font-size: 64px; letter-spacing: 14px; color: #ffd76a;
+    text-shadow: 0 0 32px rgba(255, 190, 90, 0.55); }
+  .card h2 { font-size: 17px; letter-spacing: 4px; color: #bfeaff; font-weight: 600; margin-top: 2px; }
+  .card p { font-size: 14.5px; line-height: 1.6; color: #d6e2f5; margin: 14px 0; }
+  .card .keys { font-size: 13px; color: #9fb6d8; line-height: 1.8; }
+  .card .keys b { color: #e8f0ff; }
+  .card button { margin-top: 18px; font-size: 16px; padding: 12px 30px; }
+  #best-line { color: #ffd76a; font-size: 13px; margin-top: 10px; }
+  #end-title { font-size: 44px; letter-spacing: 8px; color: #ffd76a; }
+  #end-reason { font-size: 15px; }
+  #end-score { font-size: 13.5px; color: #9fb6d8; }
+  #help-line { position: absolute; bottom: 10px; right: 10px; font-size: 11.5px; color: #7d92b5;
+    text-align: right; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="1280" height="800"></canvas>
+
+  <div id="topbar" class="panel">
+    <div class="title">FARLIGHT</div>
+    <div class="meter"><span class="lbl">FUEL</span><div class="bar"><div id="fuel-fill" class="bar-fill" style="width:100%"></div></div><b id="fuel-text">100</b></div>
+    <div class="meter"><span class="lbl">HULL</span><div class="bar"><div id="hull-fill" class="bar-fill" style="width:100%"></div></div><b id="hull-text">100</b></div>
+    <div class="stat"><span>ORE </span><b id="ore-text">0</b></div>
+    <div class="stat"><span>CREDITS </span><b id="credits-text">40</b></div>
+    <div class="stat"><span>DATA </span><b id="data-text">0/6</b></div>
+    <div class="stat"><span>RELICS </span><b id="relic-text">0/3</b></div>
+    <div class="stat"><span>SCORE </span><b id="score-text">0</b></div>
+    <div class="stat"><span>TIME </span><b id="time-text">15:00</b></div>
+  </div>
+
+  <div id="objective" class="panel">Survey the six worlds, then dock at Hearthgate.</div>
+
+  <div id="banner" class="panel"><div id="banner-title"></div><div id="banner-sub"></div></div>
+
+  <div id="log-panel" class="panel">
+    <h3>DISCOVERY LOG</h3>
+    <ul id="log-list"></ul>
+  </div>
+
+  <div id="actions">
+    <button id="scan-btn" disabled>◉ SCAN (E)</button>
+    <button id="mine-btn" disabled>⛏ MINE (SPACE)</button>
+    <button id="dock-btn" disabled>⚓ DOCK (H)</button>
+    <button id="map-btn">🗺 MAP (M)</button>
+  </div>
+  <div id="scoop-note">SCOOPING HYDROGEN — FUEL RISING</div>
+  <div id="low-fuel">⚠ OUT OF FUEL — HULL DECAYING — FIND THRENODY OR DOCK ⚠</div>
+
+  <div id="dock-panel" class="panel">
+    <h2>⚓ HEARTHGATE STATION</h2>
+    <p>Home base. Sell ore, refuel, patch the hull — then fly back out.</p>
+    <div class="dock-row"><span>Ore in hold</span><span class="val" id="dock-ore">0 ore</span><button id="sell-btn">SELL ORE</button></div>
+    <div class="dock-row"><span>Fuel</span><span class="val" id="dock-fuel">100 / 100</span><button id="fuel-btn">REFUEL</button></div>
+    <div class="dock-row"><span>Hull</span><span class="val" id="dock-hull">100 / 100</span><button id="repair-btn">REPAIR</button></div>
+    <div class="dock-row"><span>Credits</span><span class="val" id="dock-credits">40 cr</span><span></span></div>
+    <button id="undock-btn">UNDOCK — BACK TO THE REACH</button>
+  </div>
+
+  <div id="title-overlay" class="overlay">
+    <div class="card panel">
+      <h1>FARLIGHT</h1>
+      <h2>SURVEY OF THE EMBER REACH</h2>
+      <p>One ship. One tank of fuel. Fifteen minutes. Six worlds no one has ever
+      charted, three relics older than the star — and a long way home.
+      Scan every world, then bring the survey back to Hearthgate.</p>
+      <p class="keys"><b>W A S D / arrows</b> — thrust &amp; steer &nbsp;·&nbsp; <b>Click</b> — fly there<br>
+      <b>E</b> — scan a world &nbsp;·&nbsp; <b>Space</b> — mine an asteroid &nbsp;·&nbsp; <b>H</b> — dock<br>
+      <b>M</b> — sector chart &nbsp;·&nbsp; Threnody's clouds refuel you. Flares hurt. Fuel is life.</p>
+      <button id="launch-btn">▶ LAUNCH SURVEY</button>
+      <div id="best-line"></div>
+    </div>
+  </div>
+
+  <div id="end-overlay" class="overlay">
+    <div class="card panel">
+      <h1 id="end-title">SURVEY COMPLETE</h1>
+      <p id="end-reason"></p>
+      <p id="end-score"></p>
+      <button id="again-btn">↻ FLY AGAIN</button>
+    </div>
+  </div>
+
+  <div id="help-line">WASD thrust · click to fly · E scan · Space mine<br>H dock · M map · 15:00 on the clock</div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
