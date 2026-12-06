@@ -64,15 +64,42 @@ export function computeRoute(fromX, fromY, tx, ty) {
   return routeFrom(fromX, fromY, 0) || [];
 }
 
+/** Pick a parking orbit for a planet: prefer the ship's side, but move around
+ * the planet when a belt or the star crowds that side, so the ship never has
+ * to crawl in through rocks to park. The orbit stays 150 units off the
+ * surface, inside the 230-unit scan range. */
+function parkingAngle(world, planet) {
+  const hazards = [
+    ...BELTS.map((b) => ({ x: b.x, y: b.y, r: 450 })),
+    { x: world.star.x, y: world.star.y, r: 950 },
+  ];
+  const shipAng = Math.atan2(world.ship.y - planet.y, world.ship.x - planet.x);
+  let bestAng = shipAng;
+  let bestScore = -Infinity;
+  for (let i = 0; i < 8; i += 1) {
+    const ang = (i / 8) * Math.PI * 2;
+    const px = planet.x + Math.cos(ang) * (planet.r + 150);
+    const py = planet.y + Math.sin(ang) * (planet.r + 150);
+    let clearance = Infinity;
+    for (const h of hazards) clearance = Math.min(clearance, Math.hypot(px - h.x, py - h.y) - h.r);
+    const dAng = Math.abs(((ang - shipAng + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+    const score = clearance - dAng * 25;
+    if (score > bestScore) { bestScore = score; bestAng = ang; }
+  }
+  return bestAng;
+}
+
 /** Point the autopilot at (x, y), routing around belts and the flare zone. */
 export function setAutopilot(world, x, y) {
   // Never fly into a planet or the station: stop at a parking orbit instead,
   // on the ship's own side, close enough to scan or dock from.
+  let name = null;
   for (const p of world.planets) {
     if (Math.hypot(x - p.x, y - p.y) < p.r + 120) {
-      const ang = Math.atan2(world.ship.y - p.y, world.ship.x - p.x);
+      const ang = parkingAngle(world, p);
       x = p.x + Math.cos(ang) * (p.r + 150);
       y = p.y + Math.sin(ang) * (p.r + 150);
+      name = p.name;
       break;
     }
   }
@@ -80,9 +107,11 @@ export function setAutopilot(world, x, y) {
     const ang = Math.atan2(world.ship.y - world.station.y, world.ship.x - world.station.x);
     x = world.station.x + Math.cos(ang) * 120;
     y = world.station.y + Math.sin(ang) * 120;
+    name = world.station.name;
   }
   world.ship.route = computeRoute(world.ship.x, world.ship.y, x, y);
   world.ship.auto = { x, y };
+  world.ship.autoName = name;
 }
 
 function turnToward(angle, target, maxStep) {
@@ -93,15 +122,11 @@ function turnToward(angle, target, maxStep) {
   return angle + Math.sign(d) * maxStep;
 }
 
-/** Close enough to count as arrived: inside the radius, or flown past it. */
+/** Close enough to count as arrived: strictly inside the radius. A bounce
+ * off a rock near the target must never switch the autopilot off — the ship
+ * turns back and tries again instead of stranding itself. */
 function reached(ship, tx, ty, radius) {
-  const d = dist(ship.x, ship.y, tx, ty);
-  if (d < radius) return true;
-  if (d < radius * 2.5) {
-    const dot = (tx - ship.x) * ship.vx + (ty - ship.y) * ship.vy;
-    if (dot < 0) return true;
-  }
-  return false;
+  return dist(ship.x, ship.y, tx, ty) < radius;
 }
 
 export function createWorld(seed) {
@@ -176,6 +201,7 @@ export function createWorld(seed) {
       x: STATION.x, y: STATION.y - 130, vx: 0, vy: 0,
       angle: -Math.PI / 2, thrusting: false,
       auto: null, // {x, y} autopilot destination, or null
+      autoName: null, // name of the place the autopilot is flying to, or null
       route: [], // waypoints the autopilot flies first, in order
     },
     planets,
@@ -290,21 +316,30 @@ export function step(world, dt, input) {
     const d = dist(ship.x, ship.y, target.x, target.y);
     const speed = Math.hypot(ship.vx, ship.vy);
     if (target === ship.auto && reached(ship, target.x, target.y, targetRadius)) {
+      if (ship.autoName) {
+        log(world, ship.autoName === world.station.name
+          ? `Arrived at ${ship.autoName} — press H to dock.`
+          : `Arrived at ${ship.autoName} — hold E to scan.`);
+      }
       ship.auto = null;
+      ship.autoName = null;
       ship.route = [];
+      // Parking brake: settle at the orbit instead of coasting on past it.
+      ship.vx *= 0.3;
+      ship.vy *= 0.3;
     } else {
       const want = angleTo(ship.x, ship.y, target.x, target.y);
       ship.angle = turnToward(ship.angle, want, SHIP.turnRate * dt);
       const aligned = Math.abs(((want - ship.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI) < 0.5;
       // Coast once up to speed: thrusting at full speed only burns fuel.
-      wantThrust = aligned && speed < 230 && (d > 90 || speed < 60);
+      wantThrust = aligned && speed < 230 && (d > 60 || speed < 60);
       // Ease off as the target nears, so the ship settles instead of orbiting it.
-      if (d < 220 && speed > 110) {
-        const f = Math.exp(-1.4 * dt);
+      if (d < 160 && speed > 150) {
+        const f = Math.exp(-0.9 * dt);
         ship.vx *= f;
         ship.vy *= f;
       }
-      if (input.brake) { ship.auto = null; ship.route = []; }
+      if (input.brake) { ship.auto = null; ship.autoName = null; ship.route = []; }
     }
   }
   if (input.brake) {
@@ -359,6 +394,10 @@ export function step(world, dt, input) {
   if (input.scan && planet && !planet.surveyed) {
     world.scanTarget = planet;
     planet.scanProgress += dt / MISSION.surveySeconds;
+    // Hold position while scanning: the surveyor locks on and the ship
+    // station-keeps, so a slow drift out of range cannot stall the scan.
+    ship.vx *= Math.pow(0.12, dt);
+    ship.vy *= Math.pow(0.12, dt);
     if (Math.random() < dt * 6) burst(world, planet.x, planet.y, planet.glow, 1, 30);
     if (planet.scanProgress >= 1) {
       planet.surveyed = true;
